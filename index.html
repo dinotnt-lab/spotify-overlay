@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="UTF-8">
+	<title>Spotify Overlay</title>
+	<style>
+		body {
+			margin: 0;
+			padding: 0;
+			font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+			background: rgba(0, 0, 0, 0);
+			color: white;
+			overflow: hidden;
+			user-select: none;
+		}
+
+		.container {
+			background: rgba(0, 0, 0, 0.8);
+			border-radius: 10px;
+			padding: 15px 20px;
+			backdrop-filter: blur(10px);
+			border: 1px solid rgba(255, 255, 255, 0.1);
+			box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+			min-height: 70px;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			max-width: 400px;
+			-webkit-app-region: drag;
+			cursor: move;
+		}
+
+		.song-info {
+			text-align: center;
+			width: 100%;
+			display: flex;
+			align-items: center;
+			gap: 15px;
+		}
+
+		.album-cover {
+			width: 60px;
+			height: 60px;
+			border-radius: 8px;
+			object-fit: cover;
+			box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+		}
+
+		.track-details {
+			flex: 1;
+			text-align: left;
+		}
+
+		.song-title {
+			font-size: 16px;
+			font-weight: 600;
+			margin: 0;
+			line-height: 1.3;
+			word-wrap: break-word;
+		}
+
+		.artist {
+			font-size: 14px;
+			color: #b3b3b3;
+			margin: 0;
+			margin-top: 4px;
+		}
+
+		.status {
+			font-size: 12px;
+			color: #666;
+			margin-top: 8px;
+			font-style: italic;
+		}
+
+		.spotify-green {
+			color: #1db954;
+		}
+
+		.auth-section {
+			display: none;
+			margin-top: 10px;
+		}
+
+		.auth-section button {
+			background: #1db954;
+			border: none;
+			border-radius: 5px;
+			color: white;
+			padding: 8px 16px;
+			font-size: 12px;
+			cursor: pointer;
+			transition: background 0.2s;
+			margin-right: 8px;
+			-webkit-app-region: no-drag;
+		}
+
+		.auth-section button:hover {
+			background: #1ed760;
+		}
+
+		.auth-section button:disabled {
+			background: #666;
+			cursor: not-allowed;
+		}
+
+		.auth-section input {
+			background: rgba(255, 255, 255, 0.1);
+			border: 1px solid rgba(255, 255, 255, 0.2);
+			border-radius: 5px;
+			color: white;
+			padding: 6px 10px;
+			font-size: 11px;
+			margin-right: 8px;
+			width: 200px;
+			-webkit-app-region: no-drag;
+		}
+
+		.auth-section input::placeholder {
+			color: rgba(255, 255, 255, 0.6);
+		}
+
+		.error-message {
+			color: #ff6b6b;
+			font-size: 12px;
+			margin-top: 5px;
+		}
+
+		.fade-in {
+			animation: fadeIn 0.3s ease-in;
+		}
+
+		@keyframes fadeIn {
+			from { opacity: 0; transform: translateY(-10px); }
+			to { opacity: 1; transform: translateY(0); }
+		}
+
+		/* Hide scrollbars */
+		::-webkit-scrollbar {
+			display: none;
+		}
+	</style>
+</head>
+<body>
+	<div class="container">
+		<div class="song-info">
+			<img id="album-cover" class="album-cover" style="display: none;" alt="Album Cover">
+			<div class="track-details">
+				<div id="song-title" class="song-title">Loading...</div>
+				<div id="status" class="status">Checking for Spotify...</div>
+				<div id="error-message" class="error-message" style="display: none;"></div>
+				<div class="auth-section">
+					<button id="login-btn" onclick="startLogin()">Login with Spotify</button>
+					<div id="oauth-status" style="display: none; font-size: 12px; color: #1db954; margin-top: 8px;">
+						Waiting for authorization...
+					</div>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<script>
+		let currentSong = null;
+		let updateInterval;
+
+		async function updateSong() {
+			try {
+				const songData = await window.spotify.getSong();
+				
+				// Handle errors
+				if (songData && songData.error) {
+					handleSpotifyError(songData.error);
+					return;
+				}
+				
+				// Check if song changed
+				const songKey = songData ? `${songData.name}-${songData.artist}` : null;
+				const currentKey = currentSong ? `${currentSong.name}-${currentSong.artist}` : null;
+				
+				if (songKey !== currentKey) {
+					currentSong = songData;
+					displaySong(songData);
+				}
+			} catch (error) {
+				console.error('Error updating song:', error);
+				showError('Network error occurred');
+			}
+		}
+
+		function handleSpotifyError(error) {
+			switch (error) {
+				case 'NO_TOKEN':
+					showAuthSection();
+					showError('Not logged in. Please login with Spotify.');
+					break;
+				case 'TOKEN_EXPIRED':
+					showAuthSection();
+					showError('Session expired. Please login again.');
+					break;
+				case 'NETWORK_ERROR':
+					showError('Network error. Check your connection.');
+					break;
+				default:
+					showError('Unknown error occurred.');
+			}
+		}
+
+		function showAuthSection() {
+			document.querySelector('.auth-section').style.display = 'block';
+		}
+
+		function hideAuthSection() {
+			document.querySelector('.auth-section').style.display = 'none';
+		}
+
+		function showError(message) {
+			document.getElementById('error-message').textContent = message;
+			document.getElementById('error-message').style.display = 'block';
+			document.getElementById('status').style.display = 'none';
+		}
+
+		function hideError() {
+			document.getElementById('error-message').style.display = 'none';
+		}
+
+		async function startLogin() {
+			try {
+				const result = await window.spotify.startOAuth();
+				if (result.success) {
+					// Show waiting status
+					document.getElementById('login-btn').style.display = 'none';
+					document.getElementById('oauth-status').style.display = 'block';
+					
+					hideError();
+					document.getElementById('status').textContent = result.message;
+					document.getElementById('status').style.display = 'block';
+					
+					// Wait for OAuth completion
+					const waitResult = await window.spotify.waitForOAuth();
+					if (waitResult.success) {
+						// OAuth completed successfully
+						hideAuthSection();
+						hideError();
+						document.getElementById('status').textContent = 'Login successful! Loading...';
+						document.getElementById('status').style.display = 'block';
+						
+						// Start updating songs
+						updateInterval = setInterval(updateSong, 2000);
+						updateSong();
+					} else {
+						showError('Login failed. Please try again.');
+						// Reset UI
+						document.getElementById('login-btn').style.display = 'inline-block';
+						document.getElementById('oauth-status').style.display = 'none';
+					}
+				} else {
+					showError(result.error || 'Failed to start login');
+				}
+			} catch (error) {
+				console.error('Error starting login:', error);
+				showError('Failed to start login');
+				// Reset UI
+				document.getElementById('login-btn').style.display = 'inline-block';
+				document.getElementById('oauth-status').style.display = 'none';
+			}
+		}
+
+		function displaySong(songData) {
+			if (!songData) {
+				// No song playing
+				document.getElementById('song-title').innerHTML = 'Not playing';
+				document.getElementById('status').textContent = 'No song currently playing';
+				document.getElementById('status').style.display = 'block';
+				document.getElementById('album-cover').style.display = 'none';
+				return;
+			}
+
+			// Display song info
+			document.getElementById('song-title').innerHTML = 
+				`<span class="spotify-green">${songData.artist}</span><br>${songData.name}`;
+			
+			// Hide status and errors
+			document.getElementById('status').style.display = 'none';
+			hideError();
+			hideAuthSection();
+
+			// Display album cover
+			const albumCover = document.getElementById('album-cover');
+			if (songData.albumCover) {
+				albumCover.src = songData.albumCover;
+				albumCover.style.display = 'block';
+			} else {
+				albumCover.style.display = 'none';
+			}
+			
+			// Add fade-in animation
+			document.getElementById('song-title').classList.add('fade-in');
+			setTimeout(() => {
+				document.getElementById('song-title').classList.remove('fade-in');
+			}, 300);
+		}
+
+		// Check authentication status on load
+		async function checkInitialAuth() {
+			try {
+				const authStatus = await window.spotify.checkAuth();
+				if (!authStatus.authenticated) {
+					showAuthSection();
+					showError('Please login with Spotify to continue.');
+				} else {
+					// Start updating every 2 seconds
+					updateInterval = setInterval(updateSong, 2000);
+					// Initial update
+					updateSong();
+				}
+			} catch (error) {
+				console.error('Error checking auth:', error);
+				showAuthSection();
+				showError('Error checking authentication status.');
+			}
+		}
+
+		// Start the app
+		checkInitialAuth();
+
+		// Cleanup on page unload
+		window.addEventListener('beforeunload', () => {
+			if (updateInterval) {
+				clearInterval(updateInterval);
+			}
+		});
+	</script>
+</body>
+</html>
+
