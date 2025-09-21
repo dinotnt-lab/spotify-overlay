@@ -59,6 +59,29 @@
 			word-wrap: break-word;
 		}
 
+		.text-container {
+			overflow: hidden;
+			white-space: nowrap;
+			width: 100%;
+		}
+
+		.scrolling-text {
+			display: inline-block;
+			animation: scrollText 10s linear infinite;
+			animation-delay: 1s;
+		}
+
+		.scrolling-text:hover {
+			animation-play-state: paused;
+		}
+
+		@keyframes scrollText {
+			0% { transform: translateX(0); }
+			20% { transform: translateX(0); }
+			80% { transform: translateX(var(--scroll-distance, -200px)); }
+			100% { transform: translateX(var(--scroll-distance, -200px)); }
+		}
+
 		.artist {
 			font-size: 14px;
 			color: #b3b3b3;
@@ -139,14 +162,112 @@
 		::-webkit-scrollbar {
 			display: none;
 		}
+
+		/* Resize handles */
+		.resize-handle {
+			position: absolute;
+			background: rgba(255, 255, 255, 0.1);
+			opacity: 0;
+			transition: opacity 0.2s ease;
+			-webkit-app-region: no-drag;
+		}
+
+		.resize-handle:hover {
+			opacity: 1;
+			background: rgba(29, 185, 84, 0.3);
+		}
+
+		.resize-handle.e {
+			top: 12px;
+			bottom: 12px;
+			right: 0;
+			width: 6px;
+			cursor: e-resize;
+		}
+
+		.resize-handle.show {
+			opacity: 0.3;
+		}
+
+		.control-buttons {
+			display: none;
+			justify-content: left;
+			gap: 12px;
+			margin-top: 10px;
+			width: 100%;
+		}
+
+		.control-buttons.show {
+			display: flex;
+		}
+
+		.control-btn {
+			background: rgba(0, 0, 0, 0.3);
+			border: none;
+			width: 40px;
+			height: 28px;
+			color: rgba(255, 255, 255, 0.9);
+			cursor: pointer;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			font-size: 12px;
+			font-weight: bold;
+			transition: all 0.2s ease;
+			-webkit-app-region: no-drag;
+			backdrop-filter: blur(5px);
+		}
+
+		.control-btn:hover {
+			transform: scale(1.05);
+		}
+
+		.control-btn:active {
+			transform: scale(0.95);
+		}
+
+		.control-btn.play-pause {
+			background: rgba(0, 0, 0, 0.3);
+		}
+
+		.control-btn.play-pause:hover {
+			background: rgba(0, 0, 0, 0.3);
+		}
+
+		/* Progress bar styles */
+		.progress-container {
+			position: absolute;
+			top: 0;
+			left: 0;
+			right: 0;
+			height: 3px;
+			background: rgba(255, 255, 255, 0.1);
+			border-radius: 10px 10px 0 0;
+			overflow: hidden;
+		}
+
+		.progress-bar {
+			height: 100%;
+			background: linear-gradient(90deg, #1db954 0%, #1ed760 100%);
+			width: 0%;
+			transition: width 0.5s ease;
+			box-shadow: 0 0 8px rgba(29, 185, 84, 0.4);
+		}
 	</style>
 </head>
 <body>
 	<div class="container">
+		<!-- Progress bar -->
+		<div class="progress-container">
+			<div class="progress-bar" id="progress-bar"></div>
+		</div>
+		
 		<div class="song-info">
 			<img id="album-cover" class="album-cover" style="display: none;" alt="Album Cover">
 			<div class="track-details">
-				<div id="song-title" class="song-title">Loading...</div>
+				<div class="text-container">
+					<div id="song-title" class="song-title">Loading...</div>
+				</div>
 				<div id="status" class="status">Checking for Spotify...</div>
 				<div id="error-message" class="error-message" style="display: none;"></div>
 				<div class="auth-section">
@@ -155,13 +276,31 @@
 						Waiting for authorization...
 					</div>
 				</div>
+				
+				<!-- Control buttons -->
+				<div class="control-buttons" id="control-buttons">
+					<button class="control-btn" id="skip-previous-btn" onclick="skipPrevious()" title="Previous Track">
+						&lt;&lt;
+					</button>
+					<button class="control-btn play-pause" id="play-pause-btn" onclick="togglePlayPause()" title="Play/Pause">
+						||
+					</button>
+					<button class="control-btn" id="skip-next-btn" onclick="skipNext()" title="Next Track">
+						&gt;&gt;
+					</button>
+				</div>
 			</div>
 		</div>
+		
+		<!-- Resize handles -->
+		<div class="resize-handle e show" id="resize-e"></div>
 	</div>
 
 	<script>
 		let currentSong = null;
 		let updateInterval;
+		let progressInterval;
+		let networkErrorCount = 0;
 
 		async function updateSong() {
 			try {
@@ -173,17 +312,36 @@
 					return;
 				}
 				
-				// Check if song changed
+				// Check if song changed or playback state changed
 				const songKey = songData ? `${songData.name}-${songData.artist}` : null;
 				const currentKey = currentSong ? `${currentSong.name}-${currentSong.artist}` : null;
+				const playbackStateChanged = currentSong && songData && 
+					(currentSong.isPlaying !== songData.isPlaying);
+				const progressChanged = currentSong && songData && 
+					(Math.abs((currentSong.progress || 0) - (songData.progress || 0)) > 5000); // 5 second threshold
 				
-				if (songKey !== currentKey) {
+				if (songKey !== currentKey || playbackStateChanged || progressChanged) {
+					const isNewSong = songKey !== currentKey;
+					
+					// Stop progress timer before updating to new song
+					if (isNewSong) {
+						stopProgressTimer();
+					}
+					
 					currentSong = songData;
-					displaySong(songData);
+					displaySong(songData, isNewSong);
+					// Hide any error messages when we successfully get data
+					hideError();
+					// Reset network error counter on successful update
+					networkErrorCount = 0;
 				}
 			} catch (error) {
 				console.error('Error updating song:', error);
-				showError('Network error occurred');
+				networkErrorCount++;
+				// Only show error after multiple consecutive failures
+				if (networkErrorCount >= 5) {
+					showError('Network error. Check your connection.');
+				}
 			}
 		}
 
@@ -198,10 +356,16 @@
 					showError('Session expired. Please login again.');
 					break;
 				case 'NETWORK_ERROR':
-					showError('Network error. Check your connection.');
+					networkErrorCount++;
+					console.warn(`Network error detected (${networkErrorCount}), will retry...`);
+					// Only show error after multiple consecutive failures
+					if (networkErrorCount >= 5) {
+						showError('Network error. Check your connection.');
+					}
 					break;
 				default:
-					showError('Unknown error occurred.');
+					console.warn('Unknown error occurred:', error);
+					// Don't show unknown errors immediately
 			}
 		}
 
@@ -245,7 +409,7 @@
 						document.getElementById('status').style.display = 'block';
 						
 						// Start updating songs
-						updateInterval = setInterval(updateSong, 2000);
+						updateInterval = setInterval(updateSong, 1000);
 						updateSong();
 					} else {
 						showError('Login failed. Please try again.');
@@ -265,39 +429,177 @@
 			}
 		}
 
-		function displaySong(songData) {
+		function displaySong(songData, isNewSong = false) {
+			hideError();
+			
 			if (!songData) {
 				// No song playing
-				document.getElementById('song-title').innerHTML = 'Not playing';
+				const songTitleElement = document.querySelector('.text-container');
+				setupScrollingText(songTitleElement, 'Not playing');
 				document.getElementById('status').textContent = 'No song currently playing';
 				document.getElementById('status').style.display = 'block';
 				document.getElementById('album-cover').style.display = 'none';
+				updatePlayPauseButton(false);
+				updateProgressBar(0, 0);
+				stopProgressTimer();
 				return;
 			}
 
-			// Display song info
-			document.getElementById('song-title').innerHTML = 
-				`<span class="spotify-green">${songData.artist}</span><br>${songData.name}`;
-			
-			// Hide status and errors
-			document.getElementById('status').style.display = 'none';
-			hideError();
-			hideAuthSection();
+			// Only update song info if it's a new song
+			if (isNewSong) {
+				// Display song info with scrolling support
+				const songTitleElement = document.querySelector('.text-container');
+				const songText = `<span class="spotify-green">${songData.artist}</span><br>${songData.name}`;
+				setupScrollingText(songTitleElement, songText);
+				
+				// Hide status and errors
+				document.getElementById('status').style.display = 'none';
+				hideError();
+				hideAuthSection();
 
-			// Display album cover
-			const albumCover = document.getElementById('album-cover');
-			if (songData.albumCover) {
-				albumCover.src = songData.albumCover;
-				albumCover.style.display = 'block';
+				// Display album cover
+				const albumCover = document.getElementById('album-cover');
+				if (songData.albumCover) {
+					albumCover.src = songData.albumCover;
+					albumCover.style.display = 'block';
+				} else {
+					albumCover.style.display = 'none';
+				}
+				
+				// Add fade-in animation only for new songs
+				document.getElementById('song-title').classList.add('fade-in');
+				setTimeout(() => {
+					document.getElementById('song-title').classList.remove('fade-in');
+				}, 300);
+			}
+
+			// Always update play/pause button based on current state
+			updatePlayPauseButton(songData.isPlaying);
+			
+			// Always update progress bar
+			updateProgressBar(songData.progress || 0, songData.duration || 0);
+			
+			// Always manage progress timer - restart it for playing songs, stop for paused/stopped
+			if (songData.isPlaying && songData.duration && songData.duration > 0) {
+				// Only start timer if it's not already running or if it's a new song
+				if (isNewSong || !progressInterval) {
+					startProgressTimer(songData);
+				}
 			} else {
-				albumCover.style.display = 'none';
+				stopProgressTimer();
+			}
+		}
+
+		function updatePlayPauseButton(isPlaying) {
+			const playPauseBtn = document.getElementById('play-pause-btn');
+			if (playPauseBtn) {
+				playPauseBtn.textContent = isPlaying ? '||' : '▶';
+			}
+		}
+
+		function checkTextOverflow(element) {
+			if (!element) return false;
+			
+			const scrollingText = element.querySelector('.scrolling-text');
+			if (!scrollingText) return false;
+			
+			// Temporarily remove scrolling class to measure natural width
+			scrollingText.classList.remove('scrolling-text');
+			
+			// Force a reflow to get accurate measurements
+			element.offsetHeight;
+			
+			// Check if text overflows
+			const isOverflowing = scrollingText.scrollWidth > element.clientWidth;
+			
+			// If overflowing, add scrolling class back and set up animation
+			if (isOverflowing) {
+				scrollingText.classList.add('scrolling-text');
+				// Calculate scroll distance
+				const scrollDistance = scrollingText.scrollWidth - element.clientWidth + 30; // Add some padding
+				scrollingText.style.setProperty('--scroll-distance', `-${scrollDistance}px`);
+				console.log('Text overflowing, starting scroll animation:', { scrollDistance, scrollWidth: scrollingText.scrollWidth, clientWidth: element.clientWidth });
+			} else {
+				console.log('Text fits, no scroll needed');
 			}
 			
-			// Add fade-in animation
-			document.getElementById('song-title').classList.add('fade-in');
+			return isOverflowing;
+		}
+
+		function setupScrollingText(element, text) {
+			if (!element) return;
+			
+			// Create scrolling wrapper if it doesn't exist
+			let scrollingWrapper = element.querySelector('.scrolling-text');
+			if (!scrollingWrapper) {
+				scrollingWrapper = document.createElement('div');
+				scrollingWrapper.className = 'scrolling-text';
+				element.innerHTML = '';
+				element.appendChild(scrollingWrapper);
+			}
+			
+			// Set the text content
+			scrollingWrapper.innerHTML = text;
+			
+			// Check for overflow after DOM is updated
 			setTimeout(() => {
-				document.getElementById('song-title').classList.remove('fade-in');
-			}, 300);
+				checkTextOverflow(element);
+			}, 50);
+		}
+
+		function updateProgressBar(progressMs, durationMs) {
+			const progressBar = document.getElementById('progress-bar');
+			if (!progressBar) return;
+
+			if (durationMs === 0) {
+				progressBar.style.width = '0%';
+				return;
+			}
+
+			const progressPercent = (progressMs / durationMs) * 100;
+			progressBar.style.width = `${Math.min(100, Math.max(0, progressPercent))}%`;
+		}
+
+		function startProgressTimer(songData) {
+			stopProgressTimer(); // Clear any existing timer
+			
+			if (!songData || !songData.isPlaying || !songData.duration || songData.duration <= 0) {
+				return;
+			}
+
+			const startTime = Date.now();
+			const startProgress = songData.progress || 0;
+
+			console.log('Starting progress timer:', { startProgress, duration: songData.duration, isPlaying: songData.isPlaying });
+
+			progressInterval = setInterval(() => {
+				const elapsed = Date.now() - startTime;
+				const currentProgress = startProgress + elapsed;
+				
+				// Check if song has finished or if currentSong has changed
+				if (currentProgress >= songData.duration || !currentSong || 
+					currentSong.name !== songData.name || currentSong.artist !== songData.artist) {
+					stopProgressTimer();
+					// Reset progress bar to 0 when song ends
+					updateProgressBar(0, songData.duration);
+					return;
+				}
+				
+				// Check if song is still playing
+				if (!currentSong.isPlaying) {
+					stopProgressTimer();
+					return;
+				}
+				
+				updateProgressBar(currentProgress, songData.duration);
+			}, 1000); // Update every second
+		}
+
+		function stopProgressTimer() {
+			if (progressInterval) {
+				clearInterval(progressInterval);
+				progressInterval = null;
+			}
 		}
 
 		// Check authentication status on load
@@ -308,15 +610,109 @@
 					showAuthSection();
 					showError('Please login with Spotify to continue.');
 				} else {
-					// Start updating every 2 seconds
-					updateInterval = setInterval(updateSong, 2000);
-					// Initial update
-					updateSong();
+					// Start updating every 1 second for more responsive state checking
+					updateInterval = setInterval(updateSong, 1000);
+					// Initial update and force display to start progress timer
+					await updateSong();
+					// Force an immediate update to ensure progress timer starts if song is playing
+					setTimeout(updateSong, 500);
 				}
 			} catch (error) {
 				console.error('Error checking auth:', error);
 				showAuthSection();
 				showError('Error checking authentication status.');
+			}
+		}
+
+		// Handle resize handles toggle
+		window.spotify.onToggleResizeHandles((event, showHandles) => {
+			const handles = document.querySelectorAll('.resize-handle');
+			const controlButtons = document.getElementById('control-buttons');
+			
+			handles.forEach(handle => {
+				if (showHandles) {
+					handle.classList.add('show');
+				} else {
+					handle.classList.remove('show');
+				}
+			});
+			
+			// Show/hide control buttons based on click-through state
+			// When resize handles are shown (click-through disabled), show control buttons
+			if (showHandles) {
+				controlButtons.classList.add('show');
+			} else {
+				controlButtons.classList.remove('show');
+			}
+
+			// Recheck text overflow after resize
+			setTimeout(() => {
+				const textContainer = document.querySelector('.text-container');
+				if (textContainer) {
+					console.log('Rechecking text overflow after resize');
+					checkTextOverflow(textContainer);
+				}
+			}, 200);
+		});
+
+		// Control button functions
+		async function skipPrevious() {
+			try {
+				const result = await window.spotify.skipPrevious();
+				if (result.success) {
+					// Update the display after a short delay to get the new track
+					setTimeout(updateSong, 500);
+				} else {
+					console.error('Failed to skip to previous track:', result.error);
+				}
+			} catch (error) {
+				console.error('Error skipping to previous track:', error);
+			}
+		}
+
+		async function togglePlayPause() {
+			try {
+				// Immediately update UI and stop progress timer
+				const playPauseBtn = document.getElementById('play-pause-btn');
+				const isCurrentlyPlaying = currentSong && currentSong.isPlaying;
+				
+				// Toggle the button state immediately
+				if (isCurrentlyPlaying) {
+					playPauseBtn.textContent = '▶';
+					stopProgressTimer(); // Stop progress immediately
+				} else {
+					playPauseBtn.textContent = '||';
+				}
+				
+				const result = await window.spotify.togglePlayPause();
+				if (result.success) {
+					// Update the display after a short delay to reflect the new state
+					setTimeout(updateSong, 500);
+				} else {
+					console.error('Failed to toggle play/pause:', result.error);
+					// Revert button state if failed
+					playPauseBtn.textContent = isCurrentlyPlaying ? '||' : '▶';
+				}
+			} catch (error) {
+				console.error('Error toggling play/pause:', error);
+				// Revert button state if failed
+				const playPauseBtn = document.getElementById('play-pause-btn');
+				const isCurrentlyPlaying = currentSong && currentSong.isPlaying;
+				playPauseBtn.textContent = isCurrentlyPlaying ? '||' : '▶';
+			}
+		}
+
+		async function skipNext() {
+			try {
+				const result = await window.spotify.skipNext();
+				if (result.success) {
+					// Update the display after a short delay to get the new track
+					setTimeout(updateSong, 500);
+				} else {
+					console.error('Failed to skip to next track:', result.error);
+				}
+			} catch (error) {
+				console.error('Error skipping to next track:', error);
 			}
 		}
 
@@ -327,6 +723,9 @@
 		window.addEventListener('beforeunload', () => {
 			if (updateInterval) {
 				clearInterval(updateInterval);
+			}
+			if (progressInterval) {
+				clearInterval(progressInterval);
 			}
 		});
 	</script>

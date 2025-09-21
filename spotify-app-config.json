@@ -2,5 +2,5 @@
 	"clientId": "f245c86618fd4e34b8b8ac0a635653c9",
 	"clientSecret": "e4934185ae1e4178b0fcbe11c611000d",
 	"redirectUri": "http://127.0.0.1:8888/callback",
-	"scopes": "user-read-currently-playing user-read-playback-state"
+	"scopes": "user-read-currently-playing user-read-playback-state user-modify-playback-state"
 }

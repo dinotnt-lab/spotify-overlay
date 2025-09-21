@@ -17,6 +17,9 @@ const SPOTIFY_CONFIG_FILE = path.join(__dirname, 'spotify-config.json')
 // Spotify OAuth settings
 const SPOTIFY_APP_CONFIG_FILE = path.join(__dirname, 'spotify-app-config.json')
 
+// Window settings
+const WINDOW_SETTINGS_FILE = path.join(__dirname, 'window-settings.json')
+
 // Load Spotify app configuration
 function loadSpotifyAppConfig() {
 	try {
@@ -55,6 +58,46 @@ function saveSpotifyConfig(config) {
 		fs.writeFileSync(SPOTIFY_CONFIG_FILE, JSON.stringify(config, null, 2))
 	} catch (error) {
 		console.error('Error saving Spotify config:', error)
+	}
+}
+
+// Load window settings
+function loadWindowSettings() {
+	try {
+		if (fs.existsSync(WINDOW_SETTINGS_FILE)) {
+			const data = fs.readFileSync(WINDOW_SETTINGS_FILE, 'utf8')
+			return JSON.parse(data)
+		}
+	} catch (error) {
+		console.error('Error loading window settings:', error)
+	}
+	return null
+}
+
+// Save window settings
+function saveWindowSettings(settings) {
+	try {
+		fs.writeFileSync(WINDOW_SETTINGS_FILE, JSON.stringify(settings, null, 2))
+	} catch (error) {
+		console.error('Error saving window settings:', error)
+	}
+}
+
+// Save current window settings
+function saveCurrentWindowSettings() {
+	if (!win) return
+	
+	try {
+		const bounds = win.getBounds()
+		const settings = {
+			width: bounds.width,
+			height: bounds.height,
+			x: bounds.x,
+			y: bounds.y
+		}
+		saveWindowSettings(settings)
+	} catch (error) {
+		console.error('Error saving current window settings:', error)
 	}
 }
 
@@ -239,6 +282,10 @@ function updateTrayMenu() {
 			click: () => {
 				isClickThrough = !isClickThrough
 				win.setIgnoreMouseEvents(isClickThrough, { forward: true })
+				// Enable/disable resizing based on click-through state
+				win.setResizable(!isClickThrough)
+				// Send message to renderer to show/hide resize handles
+				win.webContents.send('toggle-resize-handles', !isClickThrough)
 				updateTrayMenu() // Update menu to show new state
 			}
 		},
@@ -255,9 +302,32 @@ function updateTrayMenu() {
 }
 
 function createWindow() {
-	win = new BrowserWindow({
+	// Load saved window settings
+	const savedSettings = loadWindowSettings()
+	
+	// Default settings
+	const defaultSettings = {
 		width: 420,
 		height: 120,
+		x: null, // Will be calculated if not saved
+		y: 20
+	}
+	
+	// Use saved settings or defaults
+	const windowSettings = savedSettings ? { ...defaultSettings, ...savedSettings } : defaultSettings
+	
+	// If no saved position, calculate default position (top-right corner)
+	if (!windowSettings.x) {
+		const primaryDisplay = screen.getPrimaryDisplay()
+		const { width } = primaryDisplay.workAreaSize
+		windowSettings.x = width - windowSettings.width
+	}
+
+	win = new BrowserWindow({
+		width: windowSettings.width,
+		height: windowSettings.height,
+		x: windowSettings.x,
+		y: windowSettings.y,
 		frame: false,
 		transparent: true,
 		alwaysOnTop: true,
@@ -274,6 +344,8 @@ function createWindow() {
 	// Make window click-through and draggable
 	win.setIgnoreMouseEvents(false, { forward: true })
 	win.setMovable(true)
+	// Enable resizing initially (click-through is false by default)
+	win.setResizable(true)
 
 	// Ensure window stays on top and doesn't lose focus
 	win.setAlwaysOnTop(true, 'screen-saver')
@@ -281,11 +353,15 @@ function createWindow() {
 
 	win.loadFile('index.html')
 	
-	// Position window in top-right corner
-	const primaryDisplay = screen.getPrimaryDisplay()
-	const { width, height } = primaryDisplay.workAreaSize
+	// Set initial state - click-through disabled (interactive mode)
+	win.webContents.once('dom-ready', () => {
+		win.webContents.send('toggle-resize-handles', true)
+	})
 	
-	win.setPosition(width - 420, 20)
+	// Save window settings when window is moved, resized, or hidden
+	win.on('moved', saveCurrentWindowSettings)
+	win.on('resized', saveCurrentWindowSettings)
+	win.on('hide', saveCurrentWindowSettings)
 	
 	// Create tray after window is created
 	createTray()
@@ -309,6 +385,8 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+	// Save window settings before quitting
+	saveCurrentWindowSettings()
 	// Clean up callback server
 	stopCallbackServer()
 })
@@ -463,6 +541,267 @@ ipcMain.handle('check-auth', async () => {
 	} catch (error) {
 		console.error('Error checking auth:', error)
 		return { authenticated: false, hasRefreshToken: false }
+	}
+})
+
+// Skip to next track
+async function skipToNext(config) {
+	try {
+		let accessToken = config.accessToken
+
+		let response = await fetch('https://api.spotify.com/v1/me/player/next', {
+			method: 'POST',
+			headers: {
+				'Authorization': `Bearer ${accessToken}`
+			}
+		})
+
+		// If token expired, try to refresh it
+		if (response.status === 401 && config.refreshToken) {
+			try {
+				const refreshData = await refreshAccessToken(config.refreshToken)
+				accessToken = refreshData.access_token
+				
+				// Update config with new token
+				config.accessToken = refreshData.access_token
+				if (refreshData.refresh_token) {
+					config.refreshToken = refreshData.refresh_token
+				}
+				saveSpotifyConfig(config)
+
+				// Retry with new token
+				response = await fetch('https://api.spotify.com/v1/me/player/next', {
+					method: 'POST',
+					headers: {
+						'Authorization': `Bearer ${accessToken}`
+					}
+				})
+			} catch (refreshError) {
+				console.error('Token refresh failed:', refreshError)
+				return { success: false, error: 'TOKEN_EXPIRED' }
+			}
+		}
+
+		if (response.status === 401) {
+			return { success: false, error: 'TOKEN_EXPIRED' }
+		}
+
+		if (response.status === 403) {
+			return { success: false, error: 'INSUFFICIENT_PERMISSIONS' }
+		}
+
+		if (!response.ok) {
+			throw new Error(`Spotify API error: ${response.status}`)
+		}
+
+		return { success: true }
+	} catch (error) {
+		console.error('Error skipping to next track:', error)
+		return { success: false, error: 'NETWORK_ERROR' }
+	}
+}
+
+// Skip to previous track
+async function skipToPrevious(config) {
+	try {
+		let accessToken = config.accessToken
+
+		let response = await fetch('https://api.spotify.com/v1/me/player/previous', {
+			method: 'POST',
+			headers: {
+				'Authorization': `Bearer ${accessToken}`
+			}
+		})
+
+		// If token expired, try to refresh it
+		if (response.status === 401 && config.refreshToken) {
+			try {
+				const refreshData = await refreshAccessToken(config.refreshToken)
+				accessToken = refreshData.access_token
+				
+				// Update config with new token
+				config.accessToken = refreshData.access_token
+				if (refreshData.refresh_token) {
+					config.refreshToken = refreshData.refresh_token
+				}
+				saveSpotifyConfig(config)
+
+				// Retry with new token
+				response = await fetch('https://api.spotify.com/v1/me/player/previous', {
+					method: 'POST',
+					headers: {
+						'Authorization': `Bearer ${accessToken}`
+					}
+				})
+			} catch (refreshError) {
+				console.error('Token refresh failed:', refreshError)
+				return { success: false, error: 'TOKEN_EXPIRED' }
+			}
+		}
+
+		if (response.status === 401) {
+			return { success: false, error: 'TOKEN_EXPIRED' }
+		}
+
+		if (response.status === 403) {
+			return { success: false, error: 'INSUFFICIENT_PERMISSIONS' }
+		}
+
+		if (!response.ok) {
+			throw new Error(`Spotify API error: ${response.status}`)
+		}
+
+		return { success: true }
+	} catch (error) {
+		console.error('Error skipping to previous track:', error)
+		return { success: false, error: 'NETWORK_ERROR' }
+	}
+}
+
+// Toggle play/pause
+async function togglePlayPause(config) {
+	try {
+		let accessToken = config.accessToken
+
+		// First get current playback state to determine action
+		let getResponse = await fetch('https://api.spotify.com/v1/me/player', {
+			headers: {
+				'Authorization': `Bearer ${accessToken}`
+			}
+		})
+
+		// If token expired, try to refresh it
+		if (getResponse.status === 401 && config.refreshToken) {
+			try {
+				const refreshData = await refreshAccessToken(config.refreshToken)
+				accessToken = refreshData.access_token
+				
+				// Update config with new token
+				config.accessToken = refreshData.access_token
+				if (refreshData.refresh_token) {
+					config.refreshToken = refreshData.refresh_token
+				}
+				saveSpotifyConfig(config)
+
+				// Retry with new token
+				getResponse = await fetch('https://api.spotify.com/v1/me/player', {
+					headers: {
+						'Authorization': `Bearer ${accessToken}`
+					}
+				})
+			} catch (refreshError) {
+				console.error('Token refresh failed:', refreshError)
+				return { success: false, error: 'TOKEN_EXPIRED' }
+			}
+		}
+
+		if (getResponse.status === 401) {
+			return { success: false, error: 'TOKEN_EXPIRED' }
+		}
+
+		if (!getResponse.ok) {
+			throw new Error(`Spotify API error: ${getResponse.status}`)
+		}
+
+		const playerData = await getResponse.json()
+		const isPlaying = playerData.is_playing
+
+		// Toggle play/pause based on current state
+		const endpoint = isPlaying ? 'pause' : 'play'
+		
+		const response = await fetch(`https://api.spotify.com/v1/me/player/${endpoint}`, {
+			method: 'PUT',
+			headers: {
+				'Authorization': `Bearer ${accessToken}`
+			}
+		})
+
+		// If token expired during the PUT request, try to refresh it
+		if (response.status === 401 && config.refreshToken) {
+			try {
+				const refreshData = await refreshAccessToken(config.refreshToken)
+				accessToken = refreshData.access_token
+				
+				// Update config with new token
+				config.accessToken = refreshData.access_token
+				if (refreshData.refresh_token) {
+					config.refreshToken = refreshData.refresh_token
+				}
+				saveSpotifyConfig(config)
+
+				// Retry with new token
+				const retryResponse = await fetch(`https://api.spotify.com/v1/me/player/${endpoint}`, {
+					method: 'PUT',
+					headers: {
+						'Authorization': `Bearer ${accessToken}`
+					}
+				})
+
+				if (!retryResponse.ok) {
+					throw new Error(`Spotify API error: ${retryResponse.status}`)
+				}
+			} catch (refreshError) {
+				console.error('Token refresh failed:', refreshError)
+				return { success: false, error: 'TOKEN_EXPIRED' }
+			}
+		} else if (response.status === 401) {
+			return { success: false, error: 'TOKEN_EXPIRED' }
+		} else if (!response.ok) {
+			throw new Error(`Spotify API error: ${response.status}`)
+		}
+
+		return { success: true }
+	} catch (error) {
+		console.error('Error toggling play/pause:', error)
+		return { success: false, error: 'NETWORK_ERROR' }
+	}
+}
+
+// IPC handler to skip to previous track
+ipcMain.handle('skip-previous', async () => {
+	try {
+		const config = loadSpotifyConfig()
+		if (!config || !config.accessToken) {
+			return { success: false, error: 'NO_TOKEN' }
+		}
+
+		const result = await skipToPrevious(config)
+		return result
+	} catch (error) {
+		console.error('Error skipping to previous track:', error)
+		return { success: false, error: 'UNKNOWN_ERROR' }
+	}
+})
+
+// IPC handler to skip to next track
+ipcMain.handle('skip-next', async () => {
+	try {
+		const config = loadSpotifyConfig()
+		if (!config || !config.accessToken) {
+			return { success: false, error: 'NO_TOKEN' }
+		}
+
+		const result = await skipToNext(config)
+		return result
+	} catch (error) {
+		console.error('Error skipping to next track:', error)
+		return { success: false, error: 'UNKNOWN_ERROR' }
+	}
+})
+
+// IPC handler to toggle play/pause
+ipcMain.handle('toggle-play-pause', async () => {
+	try {
+		const config = loadSpotifyConfig()
+		if (!config || !config.accessToken) {
+			return { success: false, error: 'NO_TOKEN' }
+		}
+
+		const result = await togglePlayPause(config)
+		return result
+	} catch (error) {
+		console.error('Error toggling play/pause:', error)
+		return { success: false, error: 'UNKNOWN_ERROR' }
 	}
 })
 
