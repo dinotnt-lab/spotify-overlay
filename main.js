@@ -89,12 +89,13 @@ function saveCurrentWindowSettings() {
 	
 	try {
 		const bounds = win.getBounds()
-		const settings = {
-			width: bounds.width,
-			height: bounds.height,
-			x: bounds.x,
-			y: bounds.y
-		}
+		const settings = loadWindowSettings() || {}
+		settings.width = bounds.width
+		settings.height = bounds.height
+		settings.x = bounds.x
+		settings.y = bounds.y
+		// preserve autoResize flag if present
+		if (settings.autoResizeToFitText === undefined) settings.autoResizeToFitText = !!settings.autoResizeToFitText
 		saveWindowSettings(settings)
 	} catch (error) {
 		console.error('Error saving current window settings:', error)
@@ -266,6 +267,9 @@ function createTray() {
 
 // Update tray menu to reflect current state
 function updateTrayMenu() {
+	const settings = loadWindowSettings() || {}
+	const autoResize = !!settings.autoResizeToFitText
+
 	const contextMenu = Menu.buildFromTemplate([
 		{
 			label: 'Show/Hide Overlay',
@@ -289,6 +293,19 @@ function updateTrayMenu() {
 				updateTrayMenu() // Update menu to show new state
 			}
 		},
+		{
+			label: autoResize ? '✓ Auto-resize to fit title' : 'Auto-resize to fit title',
+			click: () => {
+				const s = loadWindowSettings() || {}
+				s.autoResizeToFitText = !autoResize
+				saveWindowSettings(s)
+				// notify renderer
+				if (win && win.webContents) {
+					win.webContents.send('auto-resize-changed', s.autoResizeToFitText)
+				}
+				updateTrayMenu()
+			}
+		},
 		{ type: 'separator' },
 		{
 			label: 'Quit',
@@ -310,7 +327,8 @@ function createWindow() {
 		width: 420,
 		height: 120,
 		x: null, // Will be calculated if not saved
-		y: 20
+		y: 20,
+		autoResizeToFitText: false
 	}
 	
 	// Use saved settings or defaults
@@ -356,6 +374,10 @@ function createWindow() {
 	// Set initial state - click-through disabled (interactive mode)
 	win.webContents.once('dom-ready', () => {
 		win.webContents.send('toggle-resize-handles', true)
+		// send initial auto-resize setting to renderer
+		const settings = loadWindowSettings() || {}
+		const auto = !!settings.autoResizeToFitText
+		win.webContents.send('auto-resize-changed', auto)
 	})
 	
 	// Save window settings when window is moved, resized, or hidden
@@ -389,6 +411,34 @@ app.on('before-quit', () => {
 	saveCurrentWindowSettings()
 	// Clean up callback server
 	stopCallbackServer()
+})
+
+// Allow renderer to request window size changes
+ipcMain.handle('set-window-size', async (event, width, height) => {
+	try {
+		if (!win) return { success: false, error: 'NO_WINDOW' }
+		// clamp width/height to integers
+		const w = Math.round(width)
+		const h = Math.round(height)
+		win.setSize(w, h)
+		// Save new size
+		saveCurrentWindowSettings()
+		return { success: true }
+	} catch (e) {
+		console.error('Error setting window size:', e)
+		return { success: false, error: e.message }
+	}
+})
+
+// Provide work area width for clamping
+ipcMain.handle('get-workarea-width', () => {
+	try {
+		const primary = screen.getPrimaryDisplay()
+		return primary.workAreaSize.width
+	} catch (e) {
+		console.error('Error getting work area width:', e)
+		return 1920
+	}
 })
 
 // Get current track from Spotify Web API with automatic token refresh
@@ -804,4 +854,3 @@ ipcMain.handle('toggle-play-pause', async () => {
 		return { success: false, error: 'UNKNOWN_ERROR' }
 	}
 })
-

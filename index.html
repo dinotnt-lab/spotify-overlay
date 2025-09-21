@@ -25,9 +25,10 @@
 			display: flex;
 			align-items: center;
 			justify-content: center;
-			max-width: 400px;
+			max-width: 2000px;
 			-webkit-app-region: drag;
 			cursor: move;
+			position: relative;
 		}
 
 		.song-info {
@@ -49,6 +50,23 @@
 		.track-details {
 			flex: 1;
 			text-align: left;
+			overflow: visible;
+		}
+
+		.text-container {
+			width: 100%;
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+			overflow: visible;
+			position: relative;
+		}
+
+		.artist-text, .title-text {
+			overflow: visible;
+			white-space: nowrap;
+			text-overflow: clip;
+			line-height: 1.2;
 		}
 
 		.song-title {
@@ -59,34 +77,10 @@
 			word-wrap: break-word;
 		}
 
-		.text-container {
-			overflow: hidden;
-			white-space: nowrap;
-			width: 100%;
-		}
-
-		.scrolling-text {
-			display: inline-block;
-			animation: scrollText 10s linear infinite;
-			animation-delay: 1s;
-		}
-
-		.scrolling-text:hover {
-			animation-play-state: paused;
-		}
-
-		@keyframes scrollText {
-			0% { transform: translateX(0); }
-			20% { transform: translateX(0); }
-			80% { transform: translateX(var(--scroll-distance, -200px)); }
-			100% { transform: translateX(var(--scroll-distance, -200px)); }
-		}
-
 		.artist {
 			font-size: 14px;
 			color: #b3b3b3;
 			margin: 0;
-			margin-top: 4px;
 		}
 
 		.status {
@@ -163,7 +157,6 @@
 			display: none;
 		}
 
-		/* Resize handles */
 		.resize-handle {
 			position: absolute;
 			background: rgba(255, 255, 255, 0.1);
@@ -256,7 +249,7 @@
 	</style>
 </head>
 <body>
-	<div class="container">
+	<div class="container" id="container">
 		<!-- Progress bar -->
 		<div class="progress-container">
 			<div class="progress-bar" id="progress-bar"></div>
@@ -266,7 +259,8 @@
 			<img id="album-cover" class="album-cover" style="display: none;" alt="Album Cover">
 			<div class="track-details">
 				<div class="text-container">
-					<div id="song-title" class="song-title">Loading...</div>
+					<div id="artist-text" class="artist-text artist">Checking for Spotify...</div>
+					<div id="title-text" class="title-text song-title">Loading...</div>
 				</div>
 				<div id="status" class="status">Checking for Spotify...</div>
 				<div id="error-message" class="error-message" style="display: none;"></div>
@@ -301,6 +295,123 @@
 		let updateInterval;
 		let progressInterval;
 		let networkErrorCount = 0;
+		let autoResizeEnabled = false;
+
+		// Debounce helper
+		function debounce(fn, wait = 120) {
+			let t;
+			return (...args) => {
+				clearTimeout(t);
+				t = setTimeout(() => fn(...args), wait);
+			};
+		}
+
+		// Escape text safely for insertion
+		function escapeHtml(str) {
+			if (!str) return '';
+			return String(str)
+				.replace(/&/g, '&amp;')
+				.replace(/</g, '&lt;')
+				.replace(/>/g, '&gt;')
+				.replace(/"/g, '&quot;')
+				.replace(/'/g, '&#039;');
+		}
+
+		// Canvas text measurement helper (caches canvas)
+		const _measureCanvas = document.createElement('canvas');
+		const _measureCtx = _measureCanvas.getContext('2d');
+		function measureTextWidth(text, font) {
+			if (!text) return 0;
+			if (font) _measureCtx.font = font;
+			return Math.ceil(_measureCtx.measureText(text).width);
+		}
+
+		// Build a usable font string from computed styles
+		function getFontStringForElement(el) {
+			const cs = window.getComputedStyle(el);
+			// prefer cs.font if available (contains weight/size/family)
+			if (cs.font && cs.font !== 'normal') return cs.font;
+			// fallback
+			const weight = cs.fontWeight || '400';
+			const size = cs.fontSize || '16px';
+			const family = cs.fontFamily || 'Segoe UI, Tahoma, Geneva, Verdana, sans-serif';
+			return `${weight} ${size} ${family}`;
+		}
+
+		// Listen for auto-resize setting changes from main
+		window.spotify.onAutoResizeChanged((event, value) => {
+			autoResizeEnabled = !!value;
+			console.log('Auto-resize to fit title is', autoResizeEnabled);
+			// run one resize cycle when toggled on
+			if (autoResizeEnabled) {
+				setTimeout(() => resizeWindowToFitText(), 60);
+			}
+		});
+
+		// Resize the BrowserWindow to fit the text (if enabled)
+		async function resizeWindowToFitText() {
+			if (!autoResizeEnabled) return;
+			const albumCover = document.getElementById('album-cover');
+			const artistEl = document.getElementById('artist-text');
+			const titleEl = document.getElementById('title-text');
+			const container = document.getElementById('container');
+
+			if (!container || !titleEl || !artistEl) return;
+
+			// Use textContent for measuring (strip HTML)
+			const artistText = artistEl.textContent || '';
+			const titleText = titleEl.textContent || '';
+
+			// Measure using canvas with the element's computed font
+			const artistFont = getFontStringForElement(artistEl);
+			const titleFont = getFontStringForElement(titleEl);
+			const artistWidth = measureTextWidth(artistText, artistFont);
+			const titleWidth = measureTextWidth(titleText, titleFont);
+			const textWidth = Math.max(artistWidth, titleWidth);
+
+			// Album + gap
+			const albumWidth = (albumCover && albumCover.style.display !== 'none') ? albumCover.offsetWidth + 15 : 0;
+
+			// Container paddings
+			const cs = getComputedStyle(container);
+			const paddingLeft = parseFloat(cs.paddingLeft) || 0;
+			const paddingRight = parseFloat(cs.paddingRight) || 0;
+			const padding = paddingLeft + paddingRight;
+
+			// Extra margin for control buttons, rounding, etc.
+			const extra = 5;
+
+			let targetInnerWidth = Math.ceil(textWidth + albumWidth + extra);
+			let targetWidth = Math.ceil(targetInnerWidth + padding);
+
+			// clamp to screen work area
+			try {
+				const workAreaWidth = await window.spotify.getWorkAreaWidth();
+				const maxAllowed = Math.max(200, workAreaWidth - 20);
+				if (targetWidth > maxAllowed) targetWidth = maxAllowed;
+			} catch (e) {
+				// ignore; fallback to targetWidth
+			}
+
+			// Keep minimum
+			const minW = 260;
+			if (targetWidth < minW) targetWidth = minW;
+
+			// Only resize if it will change the outer width by a meaningful amount
+			const currentOuter = window.outerWidth || document.documentElement.clientWidth || minW;
+			const delta = Math.abs(currentOuter - targetWidth);
+
+			// avoid useless small changes (prevents jitter/feedback)
+			if (delta < 6) return;
+
+			const targetHeight = Math.ceil(window.innerHeight);
+
+			// request main to resize window
+			const res = await window.spotify.setWindowSize(targetWidth, targetHeight);
+			if (!res || !res.success) {
+				console.warn('Failed to set window size', res);
+			}
+		}
 
 		async function updateSong() {
 			try {
@@ -434,24 +545,29 @@
 			
 			if (!songData) {
 				// No song playing
-				const songTitleElement = document.querySelector('.text-container');
-				setupScrollingText(songTitleElement, 'Not playing');
+				const artistEl = document.getElementById('artist-text');
+				const titleEl = document.getElementById('title-text');
+				if (artistEl) artistEl.innerHTML = `<span class="spotify-green">Not playing</span>`;
+				if (titleEl) titleEl.textContent = '';
 				document.getElementById('status').textContent = 'No song currently playing';
 				document.getElementById('status').style.display = 'block';
 				document.getElementById('album-cover').style.display = 'none';
 				updatePlayPauseButton(false);
 				updateProgressBar(0, 0);
 				stopProgressTimer();
+				// possible resize
+				resizeWindowToFitText();
 				return;
 			}
 
-			// Only update song info if it's a new song
+			// Update artist/title text
+			const artistEl = document.getElementById('artist-text');
+			const titleEl = document.getElementById('title-text');
+			if (artistEl) artistEl.innerHTML = `<span class="spotify-green">${escapeHtml(songData.artist)}</span>`;
+			if (titleEl) titleEl.textContent = songData.name || '';
+
+			// Only update album cover + fade for new songs
 			if (isNewSong) {
-				// Display song info with scrolling support
-				const songTitleElement = document.querySelector('.text-container');
-				const songText = `<span class="spotify-green">${songData.artist}</span><br>${songData.name}`;
-				setupScrollingText(songTitleElement, songText);
-				
 				// Hide status and errors
 				document.getElementById('status').style.display = 'none';
 				hideError();
@@ -466,12 +582,15 @@
 					albumCover.style.display = 'none';
 				}
 				
-				// Add fade-in animation only for new songs
-				document.getElementById('song-title').classList.add('fade-in');
-				setTimeout(() => {
-					document.getElementById('song-title').classList.remove('fade-in');
-				}, 300);
+				// Add fade-in animation only for new songs (title)
+				if (titleEl) {
+					titleEl.classList.add('fade-in');
+					setTimeout(() => titleEl.classList.remove('fade-in'), 300);
+				}
 			}
+
+			// request a resize if enabled
+			resizeWindowToFitText();
 
 			// Always update play/pause button based on current state
 			updatePlayPauseButton(songData.isPlaying);
@@ -497,61 +616,11 @@
 			}
 		}
 
-		function checkTextOverflow(element) {
-			if (!element) return false;
-			
-			const scrollingText = element.querySelector('.scrolling-text');
-			if (!scrollingText) return false;
-			
-			// Temporarily remove scrolling class to measure natural width
-			scrollingText.classList.remove('scrolling-text');
-			
-			// Force a reflow to get accurate measurements
-			element.offsetHeight;
-			
-			// Check if text overflows
-			const isOverflowing = scrollingText.scrollWidth > element.clientWidth;
-			
-			// If overflowing, add scrolling class back and set up animation
-			if (isOverflowing) {
-				scrollingText.classList.add('scrolling-text');
-				// Calculate scroll distance
-				const scrollDistance = scrollingText.scrollWidth - element.clientWidth + 30; // Add some padding
-				scrollingText.style.setProperty('--scroll-distance', `-${scrollDistance}px`);
-				console.log('Text overflowing, starting scroll animation:', { scrollDistance, scrollWidth: scrollingText.scrollWidth, clientWidth: element.clientWidth });
-			} else {
-				console.log('Text fits, no scroll needed');
-			}
-			
-			return isOverflowing;
-		}
-
-		function setupScrollingText(element, text) {
-			if (!element) return;
-			
-			// Create scrolling wrapper if it doesn't exist
-			let scrollingWrapper = element.querySelector('.scrolling-text');
-			if (!scrollingWrapper) {
-				scrollingWrapper = document.createElement('div');
-				scrollingWrapper.className = 'scrolling-text';
-				element.innerHTML = '';
-				element.appendChild(scrollingWrapper);
-			}
-			
-			// Set the text content
-			scrollingWrapper.innerHTML = text;
-			
-			// Check for overflow after DOM is updated
-			setTimeout(() => {
-				checkTextOverflow(element);
-			}, 50);
-		}
-
 		function updateProgressBar(progressMs, durationMs) {
 			const progressBar = document.getElementById('progress-bar');
 			if (!progressBar) return;
 
-			if (durationMs === 0) {
+			if (!durationMs || durationMs === 0) {
 				progressBar.style.width = '0%';
 				return;
 			}
@@ -638,21 +707,11 @@
 			});
 			
 			// Show/hide control buttons based on click-through state
-			// When resize handles are shown (click-through disabled), show control buttons
 			if (showHandles) {
 				controlButtons.classList.add('show');
 			} else {
 				controlButtons.classList.remove('show');
 			}
-
-			// Recheck text overflow after resize
-			setTimeout(() => {
-				const textContainer = document.querySelector('.text-container');
-				if (textContainer) {
-					console.log('Rechecking text overflow after resize');
-					checkTextOverflow(textContainer);
-				}
-			}, 200);
 		});
 
 		// Control button functions
@@ -660,7 +719,6 @@
 			try {
 				const result = await window.spotify.skipPrevious();
 				if (result.success) {
-					// Update the display after a short delay to get the new track
 					setTimeout(updateSong, 500);
 				} else {
 					console.error('Failed to skip to previous track:', result.error);
@@ -672,30 +730,25 @@
 
 		async function togglePlayPause() {
 			try {
-				// Immediately update UI and stop progress timer
 				const playPauseBtn = document.getElementById('play-pause-btn');
 				const isCurrentlyPlaying = currentSong && currentSong.isPlaying;
 				
-				// Toggle the button state immediately
 				if (isCurrentlyPlaying) {
 					playPauseBtn.textContent = '▶';
-					stopProgressTimer(); // Stop progress immediately
+					stopProgressTimer();
 				} else {
 					playPauseBtn.textContent = '||';
 				}
 				
 				const result = await window.spotify.togglePlayPause();
 				if (result.success) {
-					// Update the display after a short delay to reflect the new state
 					setTimeout(updateSong, 500);
 				} else {
 					console.error('Failed to toggle play/pause:', result.error);
-					// Revert button state if failed
 					playPauseBtn.textContent = isCurrentlyPlaying ? '||' : '▶';
 				}
 			} catch (error) {
 				console.error('Error toggling play/pause:', error);
-				// Revert button state if failed
 				const playPauseBtn = document.getElementById('play-pause-btn');
 				const isCurrentlyPlaying = currentSong && currentSong.isPlaying;
 				playPauseBtn.textContent = isCurrentlyPlaying ? '||' : '▶';
@@ -706,7 +759,6 @@
 			try {
 				const result = await window.spotify.skipNext();
 				if (result.success) {
-					// Update the display after a short delay to get the new track
 					setTimeout(updateSong, 500);
 				} else {
 					console.error('Failed to skip to next track:', result.error);
@@ -728,7 +780,13 @@
 				clearInterval(progressInterval);
 			}
 		});
+
+		// React to manual window resize (recalculate internal layout if user changes size)
+		window.addEventListener('resize', debounce(() => {
+			if (autoResizeEnabled) {
+				resizeWindowToFitText();
+			}
+		}, 150));
 	</script>
 </body>
 </html>
-
