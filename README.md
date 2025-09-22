@@ -39,7 +39,7 @@ A simple Electron overlay that displays your current Spotify track and album cov
    - Toggle click through
       - On: you can click through the window
       - Off: you can resize the window, use the previous, play or skip buttons and move the window
-   - Auto resize to fit title - make the window automatically change size to fit the song name/artist
+   - Auto resize to fit title - When toggled on it makes the window automatically change size to fit the song name/artist
 
 ## Notes
 
