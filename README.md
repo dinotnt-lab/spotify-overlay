@@ -14,7 +14,7 @@ A simple Electron overlay that displays your current Spotify track and album cov
    - Log in with your Spotify account
    - Click "Create App"
    - Fill in app details (name, description)
-   - Set redirect URI to: `http://192.168.18.43:5000/callback`
+   - Set redirect URI to: `http://127.0.0.1:8888/callback`
    - Save the app
 
 3. Get your app credentials:
