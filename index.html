@@ -259,10 +259,10 @@
 			<img id="album-cover" class="album-cover" style="display: none;" alt="Album Cover">
 			<div class="track-details">
 				<div class="text-container">
-					<div id="artist-text" class="artist-text artist">Checking for Spotify...</div>
+					<div id="artist-text" class="artist-text artist">Loading...</div>
 					<div id="title-text" class="title-text song-title">Loading...</div>
 				</div>
-				<div id="status" class="status">Checking for Spotify...</div>
+				<div id="status" class="status">Waiting for spotify to begin playing...</div>
 				<div id="error-message" class="error-message" style="display: none;"></div>
 				<div class="auth-section">
 					<button id="login-btn" onclick="startLogin()">Login with Spotify</button>
@@ -516,7 +516,7 @@
 						// OAuth completed successfully
 						hideAuthSection();
 						hideError();
-						document.getElementById('status').textContent = 'Login successful! Loading...';
+						document.getElementById('status').textContent = 'Login successful! Waiting for spotify to start playing...';
 						document.getElementById('status').style.display = 'block';
 						
 						// Start updating songs

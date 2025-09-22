@@ -20,7 +20,7 @@ A simple Electron overlay that displays your current Spotify track and album cov
 3. Get your app credentials:
    - Go to your app settings
    - Copy your Client ID and Client Secret
-   - Edit `spotify-app-config.json` and replace:
+   - Edit `spotify-overlay-app-config.json` and replace:
      - `"clientId": "your_client_id_here"` with your actual Client ID
      - `"clientSecret": "your_client_secret_here"` with your actual Client Secret
 
@@ -31,25 +31,16 @@ A simple Electron overlay that displays your current Spotify track and album cov
 
 5. Click "Login with Spotify" to authenticate
 
-## Features
+## Tray Icon
 
-- **OAuth2 Authentication** - Simple login with Spotify (no manual token copying)
-- **Automatic Token Refresh** - Tokens refresh automatically, no manual intervention needed
-- **Album Cover Display** - Shows current track's album artwork
-- **Real-time Updates** - Updates every 2 seconds
-- **Transparent Overlay** - Stays on top, positioned in top-right corner
-- **Persistent Login** - Stays logged in between app restarts
-
-## How OAuth Works
-
-1. Click "Login with Spotify" - opens your browser to Spotify's authorization page
-2. Authorize the app - you'll be redirected to a page with an authorization code
-3. Copy the code and paste it into the app
-4. The app exchanges the code for access and refresh tokens
-5. Tokens are saved locally and refresh automatically
+ - This creates a tray icon that'll appear on your taskbar
+ - It contains the following settings:
+   - Show/Hide - Shows or hides the window
+   - Toggle click through
+      - On: you can click through the window
+      - Off: you can resize the window, use the previous, play or skip buttons and move the window
+   - Auto resize to fit title - make the window automatically change size to fit the song name/artist
 
 ## Notes
 
-- Make sure Spotify is actively playing music for the overlay to show track info
-- The redirect URI must match exactly in your Spotify app settings
-- Tokens are stored locally in `spotify-config.json` (don't share this file)
+DO NOT SHARE `spotify-overlay-keys.json`. It contains keys that could be used to gain access to your account

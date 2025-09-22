@@ -12,13 +12,13 @@ let callbackServer = null
 let isClickThrough = false
 
 // Spotify configuration
-const SPOTIFY_CONFIG_FILE = path.join(__dirname, 'spotify-config.json')
+const SPOTIFY_KEYS_FILE = path.join(__dirname, 'spotify-overlay-keys.json')
 
 // Spotify OAuth settings
-const SPOTIFY_APP_CONFIG_FILE = path.join(__dirname, 'spotify-app-config.json')
+const SPOTIFY_APP_CONFIG_FILE = path.join(__dirname, 'spotify-overlay-app-config.json')
 
 // Window settings
-const WINDOW_SETTINGS_FILE = path.join(__dirname, 'window-settings.json')
+const WINDOW_SETTINGS_FILE = path.join(__dirname, 'spotify-overlay-window-settings.json')
 
 // Load Spotify app configuration
 function loadSpotifyAppConfig() {
@@ -42,8 +42,8 @@ const SPOTIFY_SCOPES = appConfig.scopes
 // Load Spotify configuration
 function loadSpotifyConfig() {
 	try {
-		if (fs.existsSync(SPOTIFY_CONFIG_FILE)) {
-			const data = fs.readFileSync(SPOTIFY_CONFIG_FILE, 'utf8')
+		if (fs.existsSync(SPOTIFY_KEYS_FILE)) {
+			const data = fs.readFileSync(SPOTIFY_KEYS_FILE, 'utf8')
 			return JSON.parse(data)
 		}
 	} catch (error) {
@@ -55,7 +55,7 @@ function loadSpotifyConfig() {
 // Save Spotify configuration
 function saveSpotifyConfig(config) {
 	try {
-		fs.writeFileSync(SPOTIFY_CONFIG_FILE, JSON.stringify(config, null, 2))
+		fs.writeFileSync(SPOTIFY_KEYS_FILE, JSON.stringify(config, null, 2))
 	} catch (error) {
 		console.error('Error saving Spotify config:', error)
 	}
@@ -186,7 +186,7 @@ function startCallbackServer() {
 						<html>
 							<head><title>Spotify Authorization Success</title></head>
 							<body style="font-family: Arial; text-align: center; padding: 50px;">
-								<h2 style="color: #1db954;">✅ Authorization Successful!</h2>
+								<h2 style="color: #1db954;">Authorization Successful!</h2>
 								<p>You can close this window and return to the Spotify Overlay app.</p>
 								<p style="font-size: 12px; color: #666;">Authorization code: ${code}</p>
 							</body>
