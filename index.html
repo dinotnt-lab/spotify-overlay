@@ -404,7 +404,8 @@
 			// avoid useless small changes (prevents jitter/feedback)
 			if (delta < 6) return;
 
-			const targetHeight = Math.ceil(window.innerHeight);
+			// Match window height to actual container height to avoid extra empty area
+			const targetHeight = Math.ceil(container.offsetHeight);
 
 			// request main to resize window
 			const res = await window.spotify.setWindowSize(targetWidth, targetHeight);
@@ -712,6 +713,8 @@
 			} else {
 				controlButtons.classList.remove('show');
 			}
+			// Recompute window size when UI chrome changes
+			resizeWindowToFitText();
 		});
 
 		// Control button functions

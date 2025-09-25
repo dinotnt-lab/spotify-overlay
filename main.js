@@ -10,6 +10,7 @@ let win
 let tray = null
 let callbackServer = null
 let isClickThrough = false
+let isProgrammaticResize = false
 
 // Spotify configuration
 const SPOTIFY_KEYS_FILE = path.join(__dirname, 'spotify-overlay-keys.json')
@@ -365,6 +366,23 @@ function createWindow() {
 	// Enable resizing initially (click-through is false by default)
 	win.setResizable(true)
 
+	// Prevent vertical resizing; allow horizontal only
+	win.on('will-resize', (event, newBounds) => {
+		if (isProgrammaticResize) return
+		const current = win.getBounds()
+		// If height is changing, lock it to current
+		if (newBounds.height !== current.height) {
+			event.preventDefault()
+			// Apply only width change, keep height fixed
+			isProgrammaticResize = true
+			try {
+				win.setSize(newBounds.width, current.height)
+			} finally {
+				isProgrammaticResize = false
+			}
+		}
+	})
+
 	// Ensure window stays on top and doesn't lose focus
 	win.setAlwaysOnTop(true, 'screen-saver')
 	win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
@@ -420,7 +438,22 @@ ipcMain.handle('set-window-size', async (event, width, height) => {
 		// clamp width/height to integers
 		const w = Math.round(width)
 		const h = Math.round(height)
-		win.setSize(w, h)
+		// Temporarily enable resizable to ensure programmatic resizing works even in click-through mode
+		const wasResizable = win.isResizable()
+		if (!wasResizable) {
+			win.setResizable(true)
+		}
+		isProgrammaticResize = true
+		try {
+			// Allow renderer-requested height to match content precisely
+			win.setSize(w, h)
+		} finally {
+			isProgrammaticResize = false
+		}
+		// Restore original resizable state
+		if (!wasResizable) {
+			win.setResizable(false)
+		}
 		// Save new size
 		saveCurrentWindowSettings()
 		return { success: true }
