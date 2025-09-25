@@ -362,6 +362,7 @@ function createWindow() {
 		skipTaskbar: true,
 		resizable: false,
 		focusable: false,
+		level: 'screen-saver',
 		webPreferences: {
 			preload: path.join(__dirname, 'preload.js'),
 			nodeIntegration: false,
@@ -395,6 +396,11 @@ function createWindow() {
 	// Ensure window stays on top and doesn't lose focus
 	win.setAlwaysOnTop(true, 'screen-saver')
 	win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+	
+	// Additional always-on-top enforcement
+	win.on('blur', () => {
+		win.setAlwaysOnTop(true, 'screen-saver')
+	})
 
 	win.loadFile('index.html')
 	
