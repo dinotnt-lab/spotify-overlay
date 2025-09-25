@@ -309,6 +309,15 @@ function updateTrayMenu() {
 		},
 		{ type: 'separator' },
 		{
+			label: 'Reload',
+			click: () => {
+				if (win && win.webContents) {
+					win.webContents.reload()
+				}
+			}
+		},
+		{ type: 'separator' },
+		{
 			label: 'Quit',
 			click: () => {
 				app.quit()
@@ -329,7 +338,7 @@ function createWindow() {
 		height: 120,
 		x: null, // Will be calculated if not saved
 		y: 20,
-		autoResizeToFitText: false
+		autoResizeToFitText: true
 	}
 	
 	// Use saved settings or defaults
