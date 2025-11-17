@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html>
+<head>
+	<meta charset="UTF-8">
+	<title>Spotify Overlay - OBS</title>
+	<style>
+		body {
+			margin: 0;
+			padding: 0;
+			font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+			background: rgba(0, 0, 0, 0);
+			color: white;
+			overflow: hidden;
+			user-select: none;
+		}
+
+		.container {
+			background: rgba(0, 0, 0, 0.8);
+			border-radius: 10px;
+			padding: 15px 20px;
+			backdrop-filter: blur(10px);
+			border: 1px solid rgba(255, 255, 255, 0.1);
+			box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+			min-height: 70px;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			max-width: 2000px;
+			position: relative;
+			font-size: 16px;
+		}
+
+		.song-info {
+			text-align: center;
+			width: 100%;
+			display: flex;
+			align-items: center;
+			gap: 15px;
+		}
+
+		.album-cover {
+			width: 60px;
+			height: 60px;
+			border-radius: 8px;
+			object-fit: cover;
+			box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+		}
+
+		.track-details {
+			flex: 1;
+			text-align: left;
+			overflow: visible;
+		}
+
+		.text-container {
+			width: 100%;
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+			overflow: visible;
+			position: relative;
+		}
+
+		.artist-text, .title-text {
+			overflow: visible;
+			white-space: nowrap;
+			text-overflow: clip;
+			line-height: 1.2;
+		}
+
+		.song-title {
+			font-size: 16px;
+			font-weight: 600;
+			margin: 0;
+			line-height: 1.3;
+			word-wrap: break-word;
+		}
+
+		.artist {
+			font-size: 14px;
+			color: #b3b3b3;
+			margin: 0;
+		}
+
+		.status {
+			font-size: 12px;
+			color: #666;
+			margin-top: 8px;
+			font-style: italic;
+		}
+
+		.spotify-green {
+			color: #1db954;
+		}
+
+		.auth-section {
+			display: none;
+			margin-top: 10px;
+		}
+
+		.auth-section.visible {
+			display: block;
+		}
+
+		.auth-button {
+			background-color: #1db954;
+			color: white;
+			border: none;
+			padding: 8px 16px;
+			border-radius: 20px;
+			cursor: pointer;
+			font-weight: bold;
+			font-size: 12px;
+			transition: background-color 0.2s;
+		}
+
+		.auth-button:hover {
+			background-color: #1ed760;
+		}
+
+		.error {
+			color: #ff6b6b;
+			font-size: 12px;
+		}
+
+		.loading {
+			color: #1db954;
+			font-style: italic;
+		}
+	</style>
+</head>
+<body>
+	<div class="container">
+		<div class="song-info">
+			<img class="album-cover" id="albumCover" src="" alt="Album Cover" style="display:none;">
+			<div class="track-details">
+				<div class="text-container">
+					<p class="song-title" id="songTitle">Loading...</p>
+					<p class="artist" id="artist"></p>
+				</div>
+				<div class="auth-section" id="authSection">
+					<button class="auth-button" id="authButton">Login with Spotify</button>
+					<p class="error" id="error"></p>
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<script>
+		const API_BASE = 'http://localhost:3000/api'
+		const REFRESH_INTERVAL = 2000 // Refresh every 2 seconds
+		
+		let currentTrack = null
+
+		// Initialize and start polling
+		function init() {
+			console.log('OBS Overlay initialized, starting polling...')
+			// Poll for track updates
+			updateTrackInfo()
+			setInterval(updateTrackInfo, REFRESH_INTERVAL)
+		}
+
+		// Update track information
+		async function updateTrackInfo() {
+			try {
+				const response = await fetch(`${API_BASE}/current-track`)
+				
+				if (response.status === 401) {
+					// Not authenticated
+					document.getElementById('songTitle').textContent = '🔐 Not authenticated - Check main app'
+					document.getElementById('artist').textContent = ''
+					document.getElementById('albumCover').style.display = 'none'
+					return
+				}
+
+				if (!response.ok) {
+					throw new Error('Failed to fetch track')
+				}
+
+				const track = await response.json()
+
+				if (track.error) {
+					// Not playing or error
+					if (track.error === 'NO_TRACK_PLAYING') {
+						document.getElementById('songTitle').textContent = '⏸️ No track playing'
+						document.getElementById('artist').textContent = ''
+						document.getElementById('albumCover').style.display = 'none'
+					} else {
+						document.getElementById('songTitle').textContent = '❌ Error'
+						document.getElementById('artist').textContent = track.error
+						document.getElementById('albumCover').style.display = 'none'
+					}
+				} else if (track.name) {
+					// Valid track
+					currentTrack = track
+					document.getElementById('songTitle').textContent = track.name
+					document.getElementById('artist').textContent = track.artist || ''
+					
+					if (track.albumCover) {
+						document.getElementById('albumCover').src = track.albumCover
+						document.getElementById('albumCover').style.display = 'block'
+					} else {
+						document.getElementById('albumCover').style.display = 'none'
+					}
+				}
+			} catch (error) {
+				console.error('Error updating track:', error)
+				document.getElementById('songTitle').textContent = '⚠️ Connection error'
+				document.getElementById('artist').textContent = 'Check if server is running'
+			}
+		}
+
+		// Start the app when DOM is ready
+		if (document.readyState === 'loading') {
+			document.addEventListener('DOMContentLoaded', init)
+		} else {
+			init()
+		}
+	</script>
+</body>
+</html>

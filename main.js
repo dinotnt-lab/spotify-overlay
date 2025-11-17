@@ -5,12 +5,19 @@ const fs = require('fs')
 const { shell } = require('electron')
 const http = require('http')
 const url = require('url')
+const express = require('express')
+const cors = require('cors')
 
 let win
 let tray = null
 let callbackServer = null
 let isClickThrough = false
 let isProgrammaticResize = false
+let webServer = null
+let webApp = null
+
+// Check if running in web-only mode (OBS browser source)
+const WEB_ONLY_MODE = process.argv.includes('--web-only')
 
 // Spotify configuration
 const SPOTIFY_KEYS_FILE = path.join(__dirname, 'spotify-overlay-keys.json')
@@ -422,7 +429,86 @@ function createWindow() {
 	createTray()
 }
 
+// Setup Express web server for OBS browser source
+function setupWebServer() {
+	webApp = express()
+	
+	// Add CORS middleware for OBS browser source
+	webApp.use(cors())
+	webApp.use(express.json())
+	
+	// Serve static files
+	webApp.use(express.static(__dirname))
+	
+	// API endpoint to get current track
+	webApp.get('/api/current-track', async (req, res) => {
+		try {
+			const config = loadSpotifyConfig()
+			if (!config || !config.accessToken) {
+				return res.status(401).json({ error: 'NOT_AUTHENTICATED' })
+			}
+			
+			const track = await getCurrentTrack(config)
+			res.json(track || { error: 'NO_TRACK_PLAYING' })
+		} catch (error) {
+			console.error('Error getting track:', error)
+			res.status(500).json({ error: 'INTERNAL_ERROR' })
+		}
+	})
+	
+	// API endpoint to check authentication
+	webApp.get('/api/auth-status', async (req, res) => {
+		try {
+			const config = loadSpotifyConfig()
+			res.json({ 
+				authenticated: !!(config && config.accessToken),
+				hasRefreshToken: !!(config && config.refreshToken)
+			})
+		} catch (error) {
+			res.status(500).json({ error: 'INTERNAL_ERROR' })
+		}
+	})
+	
+	// API endpoint to start OAuth
+	webApp.post('/api/start-oauth', async (req, res) => {
+		try {
+			await startCallbackServer()
+			const authUrl = generateAuthUrl()
+			res.json({ success: true, authUrl: authUrl })
+		} catch (error) {
+			console.error('Error starting OAuth:', error)
+			res.status(500).json({ success: false, error: error.message })
+		}
+	})
+	
+	// Serve overlay HTML with auto-refresh for web
+	webApp.get('/', (req, res) => {
+		res.sendFile(path.join(__dirname, 'index.html'))
+	})
+	
+	// Serve OBS-specific overlay
+	webApp.get('/obs', (req, res) => {
+		res.sendFile(path.join(__dirname, 'obs-overlay.html'))
+	})
+	
+	// Start web server on port 3000
+	webServer = webApp.listen(3000, () => {
+		console.log('\n=================================')
+		console.log('🎵 Spotify Overlay Running')
+		console.log('=================================')
+		console.log('📺 OBS Setup:')
+		console.log('  1. Add Browser Source in OBS')
+		console.log('  2. URL: http://localhost:3000/obs')
+		console.log('  3. Width: 420, Height: 120 (adjust as needed)')
+		console.log('=================================\n')
+	})
+}
+
 app.whenReady().then(() => {
+	// Always setup web server (for OBS browser source)
+	setupWebServer()
+	
+	// Always create Electron window (original overlay)
 	createWindow()
 	
 	app.on('activate', () => {
@@ -444,6 +530,11 @@ app.on('before-quit', () => {
 	saveCurrentWindowSettings()
 	// Clean up callback server
 	stopCallbackServer()
+	// Clean up web server
+	if (webServer) {
+		webServer.close()
+		webServer = null
+	}
 })
 
 // Allow renderer to request window size changes
